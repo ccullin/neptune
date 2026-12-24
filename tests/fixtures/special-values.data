@@ -1,0 +1,5 @@
+[{"_1":2,"_9":10,"_11":12,"_13":14,"_15":16,"_17":18,"_19":20,"_21":22,"_23":24,"_25":26,"_27":28,"_29":30,"_31":32,"_33":34,"_35":36,"_37":38},"shared",{"_3":4,"_8":2},"list",[5,-1,-7,-5,6,-2,-3,-4,-6,7],"demo",true,-7,"self","nested",[2],"dictionary",["N",{"_1":2}],"date",["D",0],"secondDate",["D",1],"url",["U","https://example.invalid/"],"bigint",["B","12345678901234567890"],"regexp",["R","example","gi"],"symbol",["Y","example"],"set",["S",2,5],"map",["M",2,12,5,-5],"error",["E","Example error","TypeError"],"deferred",["P",32],"deferredNull",["P",34],"deferredObject",["P",36],"deferredError",["P",38]]
+P32:[["Z",2]]
+P34:-5
+P36:[{"_1":2}]
+E38:[["E","Synthetic rejection"]]

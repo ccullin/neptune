@@ -1,0 +1,114 @@
+# Example Home Assistant package; set the URLs and Authorization header in secrets.yaml.
+rest:
+  - resource: !secret neptune_status_url
+    scan_interval: 60
+    timeout: 35
+    headers:
+      Authorization: !secret neptune_authorization
+    sensor:
+      - name: Neptune Subscription
+        unique_id: neptune_subscription
+        value_template: "{{ value_json.state }}"
+        json_attributes:
+          - away_active
+          - changes_enabled
+          - eligibility
+          - last_change
+          - observed_at
+      - name: Neptune Current Plan
+        unique_id: neptune_current_plan
+        value_template: "{{ value_json.current_plan.label }}"
+      - name: Neptune Pending Plan
+        unique_id: neptune_pending_plan
+        value_template: "{{ value_json.pending_plan.label if value_json.pending_plan else 'None' }}"
+      - name: Neptune Monthly Cost
+        unique_id: neptune_monthly_cost
+        unit_of_measurement: AUD
+        value_template: "{{ value_json.current_plan.cost }}"
+      - name: Neptune Download Speed
+        unique_id: neptune_download_speed
+        unit_of_measurement: Mbit/s
+        value_template: "{{ value_json.current_plan.down_mbps }}"
+      - name: Neptune Upload Speed
+        unique_id: neptune_upload_speed
+        unit_of_measurement: Mbit/s
+        value_template: "{{ value_json.current_plan.up_mbps }}"
+    binary_sensor:
+      - name: Neptune Away Active
+        unique_id: neptune_away_active
+        value_template: "{{ value_json.away_active }}"
+      - name: Neptune Plan Change Pending
+        unique_id: neptune_plan_change_pending
+        value_template: "{{ value_json.change_pending or value_json.monitoring }}"
+  - resource: !secret neptune_auth_status_url
+    scan_interval: 300
+    timeout: 35
+    headers:
+      Authorization: !secret neptune_authorization
+    sensor:
+      - name: Neptune Authentication
+        unique_id: neptune_authentication
+        value_template: "{{ value_json.state }}"
+        json_attributes:
+          - cookie_expires_at
+          - last_verified_at
+          - interactive_required
+    binary_sensor:
+      - name: Neptune Sign In Needed
+        unique_id: neptune_sign_in_needed
+        device_class: problem
+        value_template: >-
+          {% set expiry = value_json.cookie_expires_at %}
+          {{ value_json.interactive_required or (expiry is number and expiry <= as_timestamp(now()) + 86400) }}
+
+rest_command:
+  neptune_away_on:
+    url: !secret neptune_away_on_url
+    method: POST
+    timeout: 150
+    headers:
+      Authorization: !secret neptune_authorization
+  neptune_away_off:
+    url: !secret neptune_away_off_url
+    method: POST
+    timeout: 150
+    headers:
+      Authorization: !secret neptune_authorization
+
+template:
+  - switch:
+      - name: Neptune Away Mode
+        unique_id: neptune_away_mode
+        state: "{{ is_state('binary_sensor.neptune_away_active', 'on') }}"
+        availability: >-
+          {% set rules = state_attr('sensor.neptune_subscription', 'eligibility') %}
+          {% set active = state_attr('sensor.neptune_subscription', 'away_active') %}
+          {{ has_value('sensor.neptune_subscription') and rules is mapping and
+             (rules.away_off.allowed if active else rules.away_on.allowed) }}
+        turn_on:
+          - action: rest_command.neptune_away_on
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.neptune_subscription
+        turn_off:
+          - action: rest_command.neptune_away_off
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.neptune_subscription
+
+automation:
+  - id: neptune_bridge_sign_in_needed
+    alias: Neptune session expires soon or needs sign-in
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.neptune_sign_in_needed
+        to: "on"
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: neptune_bridge_sign_in
+          title: Neptune bridge session
+          message: >-
+            Neptune denied the saved session or its auth-session cookie expires within a day.
+            Sign in using the Neptune CLI and update the bridge's saved session file.
+    mode: single

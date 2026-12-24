@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neptune-ha-poc"
+version = "0.1.0"
+description = "Neptune Internet plan client and optional Home Assistant REST bridge"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+playwright = ["playwright>=1.51,<2"]
+api = ["fastapi>=0.115,<1", "uvicorn>=0.32,<1"]
+test = ["httpx>=0.27,<1"]
+
+[project.scripts]
+neptune-poc = "cli:main"
+
+[tool.setuptools]
+packages = ["neptune"]
+py-modules = ["cli"]
