@@ -1,0 +1,10 @@
+# Example snippets: merge the resource and card into the existing dashboard.
+# For a UI-managed dashboard, register the resource in Settings > Dashboards > Resources.
+resources:
+  - url: /local/neptune-away-card.js?v=1
+    type: module
+views:
+  - title: Neptune
+    cards:
+      - type: custom:neptune-away-card
+        name: Neptune Away Mode
