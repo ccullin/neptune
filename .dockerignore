@@ -1,7 +1,0 @@
-**
-!Dockerfile
-!README.md
-!pyproject.toml
-!cli.py
-!neptune/
-!neptune/*.py
