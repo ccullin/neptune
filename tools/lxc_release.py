@@ -31,6 +31,7 @@ SAFE_REASONS = {
     "The service is not currently on Away Mode.", "Set NEPTUNE_HOME_PLAN_ID before restoring from Away Mode.",
     "A known plan change or attempt is within the rolling 24-hour safety window.",
     "Neptune did not explicitly report that the plan-change hold is clear.",
+    "Could not verify plan-change eligibility: Neptune returned an invalid restriction value.",
     "Live plan changes are disabled in the bridge configuration.", "A plan change is already being monitored.",
 }
 

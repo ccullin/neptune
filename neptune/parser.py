@@ -86,11 +86,13 @@ def _fields(root: Any, service_id: str) -> tuple[str | None, dict[str, Any], dic
 def _provider_hold(service: dict[str, Any], plan: dict[str, Any]) -> str | None:
     key = "plan_change_held_reason"
     # The plan route takes precedence if both report different messages, but a
-    # hold in either route is binding. Do not coerce null, missing, or undefined.
+    # hold in either route is binding. Both subscriptions are validated first.
     for reason in (plan.get(key), service.get(key)):
         if isinstance(reason, str) and reason:
             return reason
-    if service.get(key) == "" and plan.get(key) == "":
+    # Neptune omits the field when unrestricted. Treat only omission and the
+    # explicit empty string as clear, not null, undefined, or malformed values.
+    if all(key not in sub or sub[key] == "" for sub in (plan, service)):
         return ""
     return None
 

@@ -17,7 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from .client import NeptuneClient
 from .config import Config, load_service_settings
 from .exceptions import AuthenticationRequired, ConfigurationError, NeptuneError, SafetyError
-from .models import AWAY_PLAN_ID, PlanChangeEligibility
+from .models import PlanChangeEligibility
 from .playwright_auth import PlaywrightSession
 from .service import NeptuneService
 from .session_store import DEFAULT_SESSION_DIR, BrowserSessionInfo, BrowserSessionStore
@@ -167,7 +167,7 @@ def create_app(settings: ApiSettings | None = None, *, client: NeptuneClient | N
             "state": change.state.value,
             "current_plan": asdict(sub.current_plan),
             "pending_plan": None if pending is None else {**asdict(pending), "label": pending.label},
-            "away_active": sub.current_plan.neptune_id == AWAY_PLAN_ID,
+            "away_active": sub.away_active,
             "change_pending": pending is not None,
             "monitoring": monitoring,
             "changes_enabled": settings.changes_enabled,

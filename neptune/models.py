@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 AWAY_PLAN_ID = "SLC-NBN-10-10"
+PROVIDER_ELIGIBILITY_ERROR = "Could not verify plan-change eligibility: Neptune returned an invalid restriction value."
+LOCAL_WINDOW_REASON = "A known plan change or attempt is within the rolling 24-hour safety window."
 
 
 class PlanState(StrEnum):
@@ -48,9 +50,13 @@ class Subscription:
     current_plan: Plan
     pending_change: PendingPlanChange | None
     plan_change_started_at: int | None
-    # Non-empty is a provider hold; empty means both routes reported no message;
-    # None means the provider hold could not be determined.
+    # Non-empty is a provider hold; empty is a verified no-hold representation
+    # in both routes. None means the provider returned an unrecognized value.
     plan_change_held_reason: str | None = None
+
+    @property
+    def away_active(self) -> bool:
+        return self.current_plan.neptune_id == AWAY_PLAN_ID
 
     @property
     def state(self) -> PlanState:
@@ -62,10 +68,10 @@ class Subscription:
                 return PlanState.UNKNOWN
             if target == AWAY_PLAN_ID:
                 return PlanState.SWITCHING_TO_AWAY
-            if self.current_plan.neptune_id == AWAY_PLAN_ID:
+            if self.away_active:
                 return PlanState.RESTORING_NORMAL
             return PlanState.UNKNOWN
-        return PlanState.AWAY if self.current_plan.neptune_id == AWAY_PLAN_ID else PlanState.NORMAL
+        return PlanState.AWAY if self.away_active else PlanState.NORMAL
 
 
 @dataclass(frozen=True)

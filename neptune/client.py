@@ -11,8 +11,9 @@ from .exceptions import (
     AuthenticationRequired, ConfigurationError, NeptuneError, SafetyError, TransportError, UnsupportedOperation,
 )
 from .models import (
-    AWAY_PLAN_ID, AuthenticationState, ChangeOutcome, PendingPlanChange, Plan, PlanChangeEligibility,
-    PlanChangePreview, PlanChangeResult, PlanChangeStatus, PlanState, Subscription,
+    AWAY_PLAN_ID, LOCAL_WINDOW_REASON, PROVIDER_ELIGIBILITY_ERROR, AuthenticationState, ChangeOutcome,
+    PendingPlanChange, Plan, PlanChangeEligibility, PlanChangePreview, PlanChangeResult, PlanChangeStatus, PlanState,
+    Subscription,
 )
 from .parser import parse_subscription_response
 from .state import LocalState, StateStore
@@ -138,9 +139,9 @@ class NeptuneClient:
             raise SafetyError("No target plan is available.")
         for timestamp in (state.last_attempt_at, sub.plan_change_started_at):
             if timestamp is not None and now - timestamp < DAY_SECONDS:
-                raise SafetyError("A known plan change or attempt is within the rolling 24-hour safety window.")
+                raise SafetyError(LOCAL_WINDOW_REASON)
         if sub.plan_change_held_reason is None:
-            raise SafetyError("Neptune did not explicitly report that the plan-change hold is clear.")
+            raise SafetyError(PROVIDER_ELIGIBILITY_ERROR)
         return PlanChangePreview(sub, plan_id)
 
     async def _change(self, service_id: str, plan_id: str | None, operation: Operation,
