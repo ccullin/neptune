@@ -48,6 +48,9 @@ class Subscription:
     current_plan: Plan
     pending_change: PendingPlanChange | None
     plan_change_started_at: int | None
+    # Non-empty is a provider hold; empty means both routes reported no message;
+    # None means the provider hold could not be determined.
+    plan_change_held_reason: str | None = None
 
     @property
     def state(self) -> PlanState:

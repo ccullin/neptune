@@ -18,12 +18,15 @@ from httpx import ASGITransport, AsyncClient
 
 from neptune import Config, NeptuneClient
 from neptune.api import ApiSettings, create_app
+from neptune.decoder import Special
 from neptune.exceptions import ConfigurationError
+from neptune.models import AWAY_PLAN_ID, ChangeOutcome
 from neptune.session_store import BrowserSessionStore
-from neptune.state import StateStore
+from neptune.state import LocalState, StateStore
 from neptune.transport import Response
-from tests.helpers import LABEL, SERVICE, MockTransport, fixture, portal
+from tests.helpers import LABEL, SERVICE, MockTransport, fixture, portal, with_provider_hold
 
+HOLD_REASON = "You can change your plan again from 26 Dec 2026."
 TOKEN = "mock-bridge-secret-" + "0123456789abcdef" * 2
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 STATE_COOKIE = {"name": "auth-session", "value": "synthetic-auth-cookie-never-return", "domain": "www.neptune.net.au",
@@ -40,8 +43,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.store.save(SERVICE, [{**STATE_COOKIE, "expires": self.expires}])
 
     @asynccontextmanager
-    async def bridge(self, *responses, enabled=False, ttl=1800, poll_timeout=0):
-        config = Config(SERVICE, LABEL, self.root / "plan-state.json", poll_interval=0.01, poll_timeout=poll_timeout)
+    async def bridge(self, *responses, enabled=False, ttl=1800, poll_timeout=0, home_plan_id=None):
+        config = Config(SERVICE, LABEL, self.root / "plan-state.json", poll_interval=0.01, poll_timeout=poll_timeout,
+                        home_plan_id=home_plan_id)
         settings = ApiSettings(config, TOKEN, self.root, ttl, enabled)
         transport = MockTransport(*responses)
         app = create_app(settings, client=NeptuneClient(transport, config))
@@ -142,6 +146,62 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(transport.methods, [])
             self.assertFalse((self.root / "plan-state.json").exists())
 
+    async def test_external_change_blocks_restore_and_preserves_provider_reason_without_a_timestamp(self):
+        async with self.bridge("held-away", "held-away", enabled=True, home_plan_id="NBN-500-50") as (http, transport):
+            status = (await http.get("/status", headers=AUTH)).json()
+            rules = status["eligibility"]
+            self.assertTrue(status["away_active"])
+            self.assertFalse(status["change_pending"])
+            self.assertIsNone(status["last_local_attempt_at"])
+            self.assertEqual(rules["away_off"], {"allowed": False, "reason": HOLD_REASON})
+            self.assertNotEqual(rules["away_on"]["reason"], HOLD_REASON)
+            self.assertIsNone(rules["next_change_at"])
+            response = await http.post("/away/off", headers=AUTH)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], HOLD_REASON)
+            self.assertEqual(transport.methods, ["GET", "GET"])
+            self.assertFalse((self.root / "plan-state.json").exists())
+
+    async def test_provider_hold_remains_visible_with_writes_disabled_and_a_local_window(self):
+        previous = LocalState(SERVICE, time.time() - 60, AWAY_PLAN_ID, ChangeOutcome.COMPLETED)
+        StateStore(self.root / "plan-state.json").update(SERVICE, lambda _: previous)
+        async with self.bridge("held-away") as (http, transport):
+            status = (await http.get("/status", headers=AUTH)).json()
+            self.assertFalse(status["changes_enabled"])
+            self.assertEqual(status["last_local_attempt_at"], previous.last_attempt_at)
+            self.assertIsNone(status["eligibility"]["next_change_at"])
+            self.assertEqual(status["eligibility"]["away_off"], {"allowed": False, "reason": HOLD_REASON})
+            self.assertEqual((await http.post("/away/off", headers=AUTH)).status_code, 403)
+            self.assertEqual(transport.methods, ["GET"])
+
+    async def test_fresh_final_get_blocks_a_hold_even_when_cache_and_preflight_were_clear(self):
+        async with self.bridge("normal", "normal", "held-normal", "held-normal", enabled=True) as (http, transport):
+            before = (await http.get("/status", headers=AUTH)).json()["eligibility"]
+            self.assertTrue(before["away_on"]["allowed"])
+            response = await http.post("/away/on", headers=AUTH)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], HOLD_REASON)
+            self.assertEqual(transport.methods, ["GET", "GET", "GET"])
+            self.assertEqual(transport.requests[-1][2]["Cache-Control"], "no-cache")
+            self.assertFalse((self.root / "plan-state.json").exists())
+            after = (await http.get("/status", headers=AUTH)).json()["eligibility"]
+            self.assertEqual(after["away_on"], {"allowed": False, "reason": HOLD_REASON})
+            self.assertIsNone(after["next_change_at"])
+
+    async def test_unknown_hold_formats_allow_status_but_not_a_write(self):
+        for parent, plan in ((..., ...), (None, None), (Special.UNDEFINED, ""), ("", ...), (False, "")):
+            data = portal(with_provider_hold(fixture("normal"), service=parent, plan=plan))
+            with self.subTest(parent=parent, plan=plan):
+                async with self.bridge(data, data, enabled=True) as (http, transport):
+                    status = await http.get("/status", headers=AUTH)
+                    self.assertEqual(status.status_code, 200)
+                    eligibility = status.json()["eligibility"]
+                    self.assertFalse(eligibility["away_on"]["allowed"])
+                    self.assertIn("did not explicitly report", eligibility["away_on"]["reason"])
+                    self.assertIsNone(eligibility["next_change_at"])
+                    self.assertEqual((await http.post("/away/on", headers=AUTH)).status_code, 409)
+                    self.assertEqual(transport.methods, ["GET", "GET"])
+
     async def test_away_on_refreshes_cache_monitors_and_blocks_conflicting_requests(self):
         can_complete = asyncio.Event()
 
@@ -200,7 +260,8 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status["last_change"]["outcome"], "completed")
 
     async def test_away_off_without_home_plan_and_pending_reject_before_post(self):
-        async with self.bridge("away", "pending-away", enabled=True) as (http, transport):
+        pending = portal(with_provider_hold(fixture("pending-away"), service="", plan=""))
+        async with self.bridge("away", pending, enabled=True) as (http, transport):
             response = await http.post("/away/off", headers=AUTH)
             self.assertEqual(response.status_code, 409)
             self.assertIn("Set NEPTUNE_HOME_PLAN_ID", response.json()["detail"])

@@ -74,7 +74,7 @@ class NeptuneClient:
         return await asyncio.to_thread(self.describe_subscription, sub)
 
     def describe_subscription(self, sub: Subscription) -> PlanChangeStatus:
-        """Apply current local safety rules to a previously observed subscription."""
+        """Apply provider eligibility and current local safety rules to an observed subscription."""
         service_id = sub.service_id
         state = self._store.read(service_id) if service_id == self.config.holiday_service_id else LocalState(service_id)
         status = sub.state
@@ -94,8 +94,11 @@ class NeptuneClient:
 
         timestamps = [t for t in (state.last_attempt_at, sub.plan_change_started_at) if t is not None]
         until = max(timestamps) + DAY_SECONDS if timestamps else None
+        # A local window does not tell us when a provider hold (or unknown
+        # eligibility) will end. Never infer a cutoff from the provider's text.
+        next_change_at = until if sub.plan_change_held_reason == "" and until is not None and until > now else None
         return PlanChangeStatus(sub, status, state.last_attempt_at, eligibility(AWAY_PLAN_ID, "set"),
-                                eligibility(None, "restore"), until if until is not None and until > now else None)
+                                eligibility(None, "restore"), next_change_at)
 
     async def set_plan(self, service_id: str, plan_id: str, *, execute: bool = False,
                        confirm: Confirm | None = None, on_poll: PollObserver | None = None) -> PlanChangeResult:
@@ -114,9 +117,12 @@ class NeptuneClient:
     def _preview(self, sub: Subscription, state: LocalState, plan_id: str | None,
                  operation: Operation, now: float) -> PlanChangePreview:
         self.config.verify_holiday(sub.service_id, sub.service_label)
+        current = sub.current_plan.neptune_id
+        applicable = current == AWAY_PLAN_ID if operation == "restore" else plan_id != current
+        if applicable and sub.plan_change_held_reason:
+            raise SafetyError(sub.plan_change_held_reason)
         if sub.pending_change is not None:
             raise SafetyError("A plan change is already pending.")
-        current = sub.current_plan.neptune_id
         if operation == "restore":
             if current != AWAY_PLAN_ID:
                 raise SafetyError("The service is not currently on Away Mode.")
@@ -133,6 +139,8 @@ class NeptuneClient:
         for timestamp in (state.last_attempt_at, sub.plan_change_started_at):
             if timestamp is not None and now - timestamp < DAY_SECONDS:
                 raise SafetyError("A known plan change or attempt is within the rolling 24-hour safety window.")
+        if sub.plan_change_held_reason is None:
+            raise SafetyError("Neptune did not explicitly report that the plan-change hold is clear.")
         return PlanChangePreview(sub, plan_id)
 
     async def _change(self, service_id: str, plan_id: str | None, operation: Operation,
@@ -149,6 +157,8 @@ class NeptuneClient:
         if confirm is None or not await confirm(preview):
             raise SafetyError("Plan change cancelled; no POST sent.")
 
+        # Revalidate the provider hold with an uncached GET after confirmation
+        # and before reserving and submitting the single POST.
         fresh = await self.get_subscription(service_id)
 
         def reserve(local: LocalState) -> LocalState:

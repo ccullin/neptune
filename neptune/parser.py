@@ -66,7 +66,7 @@ def _root(body: bytes) -> Any:
     return decoded
 
 
-def _fields(root: Any, service_id: str) -> tuple[str | None, dict[str, Any]]:
+def _fields(root: Any, service_id: str) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
     root = _mapping(root)
     # Both published portal components read loaderData.sub. Don't use their
     # address-derived title for an unnamed service (it may be personal data).
@@ -80,11 +80,23 @@ def _fields(root: Any, service_id: str) -> tuple[str | None, dict[str, Any]]:
         label = None
     elif not valid_label(label):
         raise UnexpectedResponse("The portal returned an invalid service label.")
-    return label, plan
+    return label, service, plan
+
+
+def _provider_hold(service: dict[str, Any], plan: dict[str, Any]) -> str | None:
+    key = "plan_change_held_reason"
+    # The plan route takes precedence if both report different messages, but a
+    # hold in either route is binding. Do not coerce null, missing, or undefined.
+    for reason in (plan.get(key), service.get(key)):
+        if isinstance(reason, str) and reason:
+            return reason
+    if service.get(key) == "" and plan.get(key) == "":
+        return ""
+    return None
 
 
 def _subscription(root: Any, service_id: str) -> Subscription:
-    label, fields = _fields(root, service_id)
+    label, service, fields = _fields(root, service_id)
     current = _plan(fields.get("plan"), fields.get("plan_label"))
     started_at = fields.get("plan_change_started_at")
     if _absent(started_at) or (type(started_at) is int and started_at == 0):
@@ -116,7 +128,7 @@ def _subscription(root: Any, service_id: str) -> Subscription:
             raise UnexpectedResponse("The portal returned plan details without a pending plan identifier.")
         target = _plan(pending, pending_label)
         change = PendingPlanChange(target, started_at, pending_id, pending_label)
-    return Subscription(service_id, label, current, change, started_at)
+    return Subscription(service_id, label, current, change, started_at, _provider_hold(service, fields))
 
 
 def parse_subscription(body: bytes, service_id: str) -> Subscription:

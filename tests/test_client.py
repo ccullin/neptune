@@ -1,13 +1,14 @@
 import unittest
 
 from neptune import AWAY_PLAN_ID, NeptuneClient
+from neptune.decoder import Special
 from neptune.exceptions import (
     AuthenticationRequired, ConfigurationError, HTTPError, SafetyError, UnexpectedResponse, UnsupportedOperation,
 )
 from neptune.models import AuthenticationState, PlanState
 from neptune.parser import parse_subscription
 from neptune.transport import Response
-from tests.helpers import SERVICE, MockTransport, fixture, portal
+from tests.helpers import SERVICE, MockTransport, fixture, portal, with_provider_hold
 
 
 class ParserTests(unittest.TestCase):
@@ -44,6 +45,22 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(sub.pending_change.label, "Away Mode")
         self.assertIsNone(sub.pending_change.plan)
         self.assertIs(sub.state, PlanState.UNKNOWN)
+
+    def test_provider_hold_is_extracted_verbatim_from_either_route(self):
+        reason = "You can change your plan again from 26 Dec 2026."
+        self.assertEqual(parse_subscription(fixture("held-away"), SERVICE).plan_change_held_reason, reason)
+        for parent, plan in ((reason, ""), (..., reason), ("Other hold", reason)):
+            with self.subTest(parent=parent, plan=plan):
+                data = with_provider_hold(fixture("away"), service=parent, plan=plan)
+                self.assertEqual(parse_subscription(data, SERVICE).plan_change_held_reason, reason)
+
+    def test_only_two_explicit_empty_strings_clear_the_hold(self):
+        self.assertEqual(parse_subscription(fixture("normal"), SERVICE).plan_change_held_reason, "")
+        for parent, plan in ((..., ...), (None, None), (Special.UNDEFINED, Special.UNDEFINED),
+                             ("", ...), (None, ""), ("", False)):
+            with self.subTest(parent=parent, plan=plan):
+                data = with_provider_hold(fixture("normal"), service=parent, plan=plan)
+                self.assertIsNone(parse_subscription(data, SERVICE).plan_change_held_reason)
 
     def test_wrong_subscription_id(self):
         with self.assertRaises(SafetyError):

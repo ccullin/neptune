@@ -153,6 +153,9 @@ def create_app(settings: ApiSettings | None = None, *, client: NeptuneClient | N
         monitoring = service.monitoring
 
         def eligibility(rule: PlanChangeEligibility) -> dict:
+            if sub.plan_change_held_reason and rule.reason == sub.plan_change_held_reason:
+                # Report the provider's original message even when bridge writes are disabled.
+                return asdict(rule)
             if not settings.changes_enabled:
                 rule = PlanChangeEligibility(False, "Live plan changes are disabled in the bridge configuration.")
             elif monitoring:
