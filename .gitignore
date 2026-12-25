@@ -12,8 +12,15 @@ dist/
 .env
 .env.*
 !.env.example
-!.env.bridge.example
+.neptune-deploy.json
 bridge-data/
+secrets.yaml
+secrets.yml
+.storage/
+/config/*
+!/config/www/
+/config/www/*
+!/config/www/neptune-away-card.js
 .neptune*/
 .playwright/
 playwright/.auth/
@@ -27,3 +34,5 @@ cookies*.json
 *session*.json
 plan-state.json*
 captures/
+*.pem
+*.key

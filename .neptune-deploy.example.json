@@ -1,0 +1,13 @@
+{
+  "ssh_target": "proxmox-neptune",
+  "ssh_config": "~/.ssh/neptune-deploy.conf",
+  "ctid": 105,
+  "hostname": "neptune-api",
+  "ip": "192.168.0.105",
+  "app": "/opt/neptune/app",
+  "venv": "/opt/neptune/venv",
+  "user": "neptune",
+  "unit": "neptune-api.service",
+  "port": 8000,
+  "keep_backups": 5
+}
