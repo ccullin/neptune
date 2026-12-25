@@ -4,13 +4,14 @@ import json
 import os
 import sys
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from neptune import Config, NeptuneClient
 from neptune.config import load_service_settings
 from neptune.decoder import MAX_BYTES
 from neptune.exceptions import AuthenticationRequired, ConfigurationError, NeptuneError, SafetyError, UnsupportedOperation
-from neptune.models import ChangeOutcome, PlanState, Subscription
+from neptune.models import LOCAL_WINDOW_REASON, PROVIDER_ELIGIBILITY_ERROR, ChangeOutcome, PlanChangeStatus, PlanState
 from neptune.playwright_auth import PlaywrightSession
 from neptune.session_store import DEFAULT_SESSION_DIR
 from neptune.transport import FixtureTransport
@@ -51,14 +52,29 @@ def _fixture(path: Path | None) -> FixtureTransport:
     return FixtureTransport(body)
 
 
-def _display_status(sub: Subscription, state: PlanState) -> None:
+def _display_status(status: PlanChangeStatus) -> None:
+    sub = status.subscription
     plan = sub.current_plan
     pending = sub.pending_change
     print(f"Service: {sub.service_label or 'Unnamed service'}")
     print(f"Current plan: {plan.label}\nPlan ID: {plan.neptune_id}\nMonthly cost: AUD ${plan.cost:.2f}")
     print(f"Download: {plan.down_mbps:g} Mbps\nUpload: {plan.up_mbps:g} Mbps")
     print(f"Pending plan: {pending.label if pending else 'None'}")
-    print(f"Plan change in progress: {'Yes' if pending else 'No'}\nState: {state.value}")
+    print(f"Plan change in progress: {'Yes' if pending else 'No'}\n")
+    print(f"Away Mode: {'On' if sub.away_active else 'Off'}")
+    rule = status.away_off if sub.away_active else status.away_on
+    if sub.plan_change_held_reason is None and rule.reason == PROVIDER_ELIGIBILITY_ERROR:
+        print(f"Plan change available: Unknown\nError: {rule.reason}")
+        return
+    print(f"Plan change available: {'Yes' if rule.allowed else 'No'}")
+    if not rule.allowed and rule.reason:
+        print(f"Reason: {rule.reason}")
+    if rule.reason == LOCAL_WINDOW_REASON and status.next_change_at is not None:
+        try:
+            end = datetime.fromtimestamp(status.next_change_at, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return  # Do not render out-of-range timestamps as dates.
+        print(f"Local safety window ends: {end.isoformat(timespec='seconds')}")
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -113,9 +129,11 @@ async def _run(args: argparse.Namespace) -> int:
         if args.live and config.holiday_service_label is not None:
             config.verify_holiday(service_id, result.subscription.service_label)
         if args.json:
-            print(json.dumps(asdict(result)))
+            payload = asdict(result)
+            payload["eligibility"] = {key: payload[key] for key in ("away_on", "away_off", "next_change_at")}
+            print(json.dumps(payload))
         else:
-            _display_status(result.subscription, result.state)
+            _display_status(result)
     else:
         change = client.set_away_mode if args.command == "away" else client.restore_normal_plan
         result = await change(service_id)
